@@ -1,0 +1,2 @@
+# ZipForge ProGuard rules
+

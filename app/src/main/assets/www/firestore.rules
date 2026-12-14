@@ -1,0 +1,356 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function userDocExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'name', 'phone', 'businessName', 'openingCash', 'themeMode',
+          'language', 'notificationsEnabled', 'reminderHour', 'reminderMinute',
+          'appLockEnabled', 'shortcutOrder', 'expenseCategories', 'lastBackupMillis',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'phone', 'businessName', 'shopPhotoUrl', 'pinHash', 'pinSalt',
+          'openingCash', 'themeMode', 'language', 'notificationsEnabled',
+          'reminderHour', 'reminderMinute', 'appLockEnabled', 'shortcutOrder',
+          'expenseCategories', 'lastBackupMillis', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.phone is string && data.phone.size() == 11 && data.phone.matches('^01[0-9]{9}$')
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && (!('shopPhotoUrl' in data) || (data.shopPhotoUrl is string && data.shopPhotoUrl.size() <= 2000))
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 256))
+        && (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() <= 128))
+        && data.openingCash is number && data.openingCash >= 0
+        && data.themeMode is string && data.themeMode in ['LIGHT', 'DARK', 'SYSTEM']
+        && data.language is string && data.language in ['bn', 'en']
+        && data.notificationsEnabled is bool
+        && data.reminderHour is number && data.reminderHour >= 0 && data.reminderHour <= 23
+        && data.reminderMinute is number && data.reminderMinute >= 0 && data.reminderMinute <= 59
+        && data.appLockEnabled is bool
+        && data.shortcutOrder is list && data.shortcutOrder.size() <= 12
+        && (data.shortcutOrder.size() == 0 || data.shortcutOrder[0] is string)
+        && data.expenseCategories is list && data.expenseCategories.size() <= 24
+        && (data.expenseCategories.size() == 0 || data.expenseCategories[0] is string)
+        && data.lastBackupMillis is number && data.lastBackupMillis >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, userId, customerId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'nameNormalized', 'phone', 'whatsappPhone',
+          'photoUrl', 'address', 'note', 'isDeleted', 'deletedAtMillis',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'nameNormalized', 'phone', 'whatsappPhone',
+          'photoUrl', 'address', 'note', 'isDeleted', 'deletedAtMillis',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == customerId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.nameNormalized is string && data.nameNormalized.size() >= 1 && data.nameNormalized.size() <= 120
+        && data.phone is string && data.phone.size() <= 20
+        && data.whatsappPhone is string && data.whatsappPhone.size() <= 20
+        && data.photoUrl is string && data.photoUrl.size() <= 2000
+        && data.address is string && data.address.size() <= 250
+        && data.note is string && data.note.size() <= 500
+        && data.isDeleted is bool
+        && data.deletedAtMillis is number && data.deletedAtMillis >= 0
+        && data.createdAtMillis is number && data.createdAtMillis >= 0
+        && data.updatedAtMillis is number && data.updatedAtMillis >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDueEntry(data, userId, dueId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'customerId', 'originalAmount', 'remainingAmount',
+          'dueDateEpochDay', 'dueTimeText', 'repaymentDateEpochDay', 'description',
+          'isCancelled', 'cancelledAtMillis', 'lastNotifiedEpochDay',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'customerId', 'originalAmount', 'remainingAmount',
+          'dueDateEpochDay', 'dueTimeText', 'repaymentDateEpochDay', 'description',
+          'isCancelled', 'cancelledAtMillis', 'lastNotifiedEpochDay',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == dueId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.customerId is string && isValidId(data.customerId)
+        && data.originalAmount is number && data.originalAmount > 0
+        && data.remainingAmount is number && data.remainingAmount >= 0 && data.remainingAmount <= data.originalAmount
+        && data.dueDateEpochDay is number
+        && data.dueTimeText is string && data.dueTimeText.size() >= 1 && data.dueTimeText.size() <= 16
+        && data.repaymentDateEpochDay is number
+        && data.description is string && data.description.size() <= 400
+        && data.isCancelled is bool
+        && data.cancelledAtMillis is number && data.cancelledAtMillis >= 0
+        && data.lastNotifiedEpochDay is number && data.lastNotifiedEpochDay >= 0
+        && data.createdAtMillis is number && data.createdAtMillis >= 0
+        && data.updatedAtMillis is number && data.updatedAtMillis >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerTransaction(data, userId, txId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'transactionCode', 'receiptNumber', 'customerId', 'dueId',
+          'type', 'amount', 'category', 'balanceBefore', 'balanceAfter',
+          'txDateEpochDay', 'txTimeText', 'repaymentDateEpochDay', 'description',
+          'requestToken', 'isCancelled', 'cancelledAtMillis',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'transactionCode', 'receiptNumber', 'customerId', 'dueId',
+          'type', 'amount', 'category', 'balanceBefore', 'balanceAfter',
+          'txDateEpochDay', 'txTimeText', 'repaymentDateEpochDay', 'description',
+          'requestToken', 'isCancelled', 'cancelledAtMillis',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == txId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.transactionCode is string && data.transactionCode.size() >= 1 && data.transactionCode.size() <= 64
+        && data.receiptNumber is string && data.receiptNumber.size() <= 64
+        && data.customerId is string && data.customerId.size() <= 128
+        && data.dueId is string && data.dueId.size() <= 128
+        && data.type is string && data.type in ['DUE_ADD', 'PAYMENT_RECEIVE', 'CASH_IN', 'CASH_OUT', 'EXPENSE']
+        && data.amount is number && data.amount > 0
+        && data.category is string && data.category.size() <= 80
+        && data.balanceBefore is number && data.balanceBefore >= 0
+        && data.balanceAfter is number && data.balanceAfter >= 0
+        && data.txDateEpochDay is number
+        && data.txTimeText is string && data.txTimeText.size() >= 1 && data.txTimeText.size() <= 16
+        && data.repaymentDateEpochDay is number && data.repaymentDateEpochDay >= 0
+        && data.description is string && data.description.size() <= 400
+        && data.requestToken is string && data.requestToken.size() >= 1 && data.requestToken.size() <= 128
+        && data.isCancelled is bool
+        && data.cancelledAtMillis is number && data.cancelledAtMillis >= 0
+        && data.createdAtMillis is number && data.createdAtMillis >= 0
+        && data.updatedAtMillis is number && data.updatedAtMillis >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentAllocation(data, userId, allocId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'paymentTransactionId', 'dueEntryId', 'allocatedAmount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'paymentTransactionId', 'dueEntryId', 'allocatedAmount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == allocId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.paymentTransactionId is string && isValidId(data.paymentTransactionId)
+        && data.dueEntryId is string && isValidId(data.dueEntryId)
+        && data.allocatedAmount is number && data.allocatedAmount > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditHistory(data, userId, auditId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'actionType', 'entityType', 'entityId',
+          'summary', 'createdAtMillis', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'actionType', 'entityType', 'entityId',
+          'summary', 'createdAtMillis', 'createdAt'
+        ])
+        && data.id is string && data.id == auditId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 64
+        && data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 64
+        && data.entityId is string && data.entityId.size() <= 128
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
+        && data.createdAtMillis is number && data.createdAtMillis >= 0
+        && data.createdAt is timestamp;
+    }
+
+    // 3. User Account & Subcollections
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'businessName', 'shopPhotoUrl', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'pinHash', 'pinSalt', 'appLockEnabled', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'openingCash', 'themeMode', 'language', 'notificationsEnabled',
+            'reminderHour', 'reminderMinute', 'shortcutOrder', 'expenseCategories',
+            'lastBackupMillis', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /customers/{customerId} {
+        allow get: if isValidId(userId) && isValidId(customerId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(customerId) && isOwner(userId)
+          && isValidCustomer(incoming(), userId, customerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId) && isValidId(customerId) && isOwner(userId)
+          && isValidCustomer(incoming(), userId, customerId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'nameNormalized', 'phone', 'whatsappPhone', 'photoUrl',
+              'address', 'note', 'updatedAtMillis', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isDeleted', 'deletedAtMillis', 'updatedAtMillis', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(customerId) && isOwner(userId)
+          && existing().isDeleted == true;
+      }
+
+      match /due_entries/{dueId} {
+        allow get: if isValidId(userId) && isValidId(dueId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(dueId) && isOwner(userId)
+          && isValidDueEntry(incoming(), userId, dueId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/customers/$(incoming().customerId));
+        allow update: if isValidId(userId) && isValidId(dueId) && isOwner(userId)
+          && isValidDueEntry(incoming(), userId, dueId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().customerId == existing().customerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().isCancelled == false
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'remainingAmount', 'updatedAtMillis', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'repaymentDateEpochDay', 'lastNotifiedEpochDay', 'updatedAtMillis', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'originalAmount', 'remainingAmount', 'dueDateEpochDay', 'dueTimeText',
+              'repaymentDateEpochDay', 'description', 'updatedAtMillis', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isCancelled', 'cancelledAtMillis', 'updatedAtMillis', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(dueId) && isOwner(userId)
+          && existing().isCancelled == true;
+      }
+
+      match /ledger_transactions/{txId} {
+        allow get: if isValidId(userId) && isValidId(txId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(txId) && isOwner(userId)
+          && isValidLedgerTransaction(incoming(), userId, txId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isValidId(userId) && isValidId(txId) && isOwner(userId)
+          && isValidLedgerTransaction(incoming(), userId, txId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().requestToken == existing().requestToken
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'amount', 'category', 'balanceBefore', 'balanceAfter',
+              'txDateEpochDay', 'txTimeText', 'repaymentDateEpochDay',
+              'description', 'updatedAtMillis', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isCancelled', 'cancelledAtMillis', 'updatedAtMillis', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(txId) && isOwner(userId)
+          && existing().isCancelled == true;
+      }
+
+      match /payment_allocations/{allocId} {
+        allow get: if isValidId(userId) && isValidId(allocId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(allocId) && isOwner(userId)
+          && isValidPaymentAllocation(incoming(), userId, allocId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/ledger_transactions/$(incoming().paymentTransactionId))
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/due_entries/$(incoming().dueEntryId));
+        allow update: if isValidId(userId) && isValidId(allocId) && isOwner(userId)
+          && isValidPaymentAllocation(incoming(), userId, allocId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['allocatedAmount', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(allocId) && isOwner(userId);
+      }
+
+      match /audit_history/{auditId} {
+        allow get: if isValidId(userId) && isValidId(auditId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(auditId) && isOwner(userId)
+          && isValidAuditHistory(incoming(), userId, auditId)
+          && incoming().createdAt == request.time
+          && userDocExists(userId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,100 @@
+name: ZipForge Android APK Build
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Detect JDK & Gradle versions
+        id: meta
+        run: |
+          JAVA_VER="21"
+          if grep -rqE 'agp\s*=\s*["'\''][78]\.|com\.android\.application["'\'']\s*version\s*["'\''][78]\.|com\.android\.tools\.build:gradle:[78]\.' . 2>/dev/null; then
+            JAVA_VER="17"
+          fi
+          echo "java_version=$JAVA_VER" >> "$GITHUB_OUTPUT"
+
+          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "use_wrapper=true" >> "$GITHUB_OUTPUT"
+            echo "gradle_version=wrapper" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_wrapper=false" >> "$GITHUB_OUTPUT"
+            VER=""
+            if [ -f "gradle/wrapper/gradle-wrapper.properties" ]; then
+              VER=$(grep -oE 'gradle-[0-9]+\.[0-9]+(\.[0-9]+)?' gradle/wrapper/gradle-wrapper.properties | head -n1 | sed 's/gradle-//')
+            fi
+            if [ -z "$VER" ]; then
+              VER="8.10.2"
+            fi
+            echo "gradle_version=$VER" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ steps.meta.outputs.java_version }}
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMGR=""
+          for candidate in "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager; do
+            if [ -x "$candidate" ]; then
+              SDKMGR="$candidate"
+              break
+            fi
+          done
+          if [ -n "$SDKMGR" ]; then
+            yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle (Fallback)
+        if: steps.meta.outputs.use_wrapper == 'false'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.meta.outputs.gradle_version }}
+
+      - name: Set up Gradle (Wrapper)
+        if: steps.meta.outputs.use_wrapper == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing keystore & env
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ ! -f ".env" ] && [ -f ".env.example" ]; then
+            cp .env.example .env
+          fi
+
+      - name: Compile Android APK (assembleDebug)
+        run: |
+          if [ "${{ steps.meta.outputs.use_wrapper }}" = "true" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Collect APK files
+        run: |
+          mkdir -p build_artifacts
+          find . -type f -name "*.apk" -path "*/outputs/apk/*" -exec cp {} build_artifacts/ \;
+          ls -la build_artifacts/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zipforge-apk
+          path: build_artifacts/*.apk
+          if-no-files-found: error
