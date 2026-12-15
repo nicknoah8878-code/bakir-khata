@@ -1,0 +1,9 @@
+node_modules
+dist
+.git
+.github
+mobile
+.data
+.env*
+!.env.example
+*.apk

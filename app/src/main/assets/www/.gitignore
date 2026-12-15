@@ -1,0 +1,24 @@
+# Node / Web
+node_modules/
+dist/
+coverage/
+.env*
+!.env.example
+
+# সার্ভারের ব্যক্তিগত ডেটা (অ্যাকাউন্ট, পিন হ্যাশ, সিক্রেট কী) — কখনো GitHub-এ যাবে না
+.data/
+.uploaded_zip/
+.build_logs/
+.aistudio/
+
+# Capacitor (CI-তে প্রতিবার নতুন তৈরি হয়)
+mobile/node_modules/
+mobile/android/
+mobile/www/
+mobile/capacitor.config.json
+dist-apk/
+*.apk
+
+# OS / log
+.DS_Store
+*.log

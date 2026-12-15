@@ -1,0 +1,172 @@
+name: Build Baki Khata Web + APK
+
+# কোড push করলে নিজে নিজে চলবে। হাতে চালাতে: Actions ট্যাব → এই ওয়ার্কফ্লো → Run workflow
+#
+# APK তৈরির জন্য আপনার ওয়েব সার্ভারের ঠিকানা লাগবে (লগইন ও হিসাব সার্ভারে থাকে):
+#   GitHub রিপোজিটরি → Settings → Secrets and variables → Actions → Variables → New variable
+#   Name: APP_URL     Value: https://আপনার-সার্ভারের-ঠিকানা
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'সার্ভারের ঠিকানা (খালি রাখলে APP_URL ভ্যারিয়েবল ব্যবহার হবে)'
+        required: false
+        default: ''
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ───────────────────────── ১. ওয়েব বিল্ড ─────────────────────────
+  web:
+    name: ওয়েব অ্যাপ বিল্ড
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: ডিপেন্ডেন্সি ইনস্টল
+        run: bun install --frozen-lockfile || bun install
+
+      - name: ভার্সন পড়া
+        id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: টাইপ চেক (সতর্কতা মাত্র, বিল্ড থামাবে না)
+        continue-on-error: true
+        run: npx tsc --noEmit
+
+      - name: Vite বিল্ড
+        run: npm run build
+
+      - name: dist আপলোড
+        uses: actions/upload-artifact@v4
+        with:
+          name: baki-khata-web-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 30
+
+  # ───────────────────────── ২. Android APK ─────────────────────────
+  android-apk:
+    name: Android APK তৈরি (Capacitor)
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      APP_URL: ${{ inputs.app_url || vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
+
+      - name: ওয়েব বিল্ড নামানো
+        uses: actions/download-artifact@v4
+        with:
+          name: baki-khata-web-dist
+          path: mobile/www
+
+      - name: সার্ভার URL যাচাই
+        run: |
+          if [ -z "${APP_URL:-}" ]; then
+            echo "::warning title=APP_URL দেওয়া হয়নি::APK বানানো হবে কিন্তু সার্ভার না থাকায় লগইন/হিসাব কাজ করবে না। Settings → Secrets and variables → Actions → Variables এ APP_URL দিন।"
+            echo "### ⚠️ APP_URL দেওয়া হয়নি" >> "$GITHUB_STEP_SUMMARY"
+            echo "এই APK তে লগইন কাজ করবে না। সার্ভার চালু করে **APP_URL** ভ্যারিয়েবল সেট করুন, তারপর আবার রান করুন।" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ✅ সার্ভার: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Capacitor ইনস্টল ও Android প্রজেক্ট তৈরি
+        working-directory: mobile
+        run: |
+          npm install --no-audit --no-fund
+          node scripts/make-config.mjs
+          npx cap add android
+          bash scripts/apply-icons.sh ../public/images/baki_khata_logo.png android/app/src/main/res
+          npx cap sync android
+
+      - name: ভার্সন বসানো
+        working-directory: mobile/android/app
+        run: |
+          sed -i -E 's/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName "[^"]*"/versionName "${{ needs.web.outputs.version }}"/' build.gradle
+          grep -n "versionCode\|versionName" build.gradle
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          build-root-directory: mobile/android
+
+      - name: Debug APK বিল্ড
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: APK এর নাম ঠিক করা
+        run: |
+          mkdir -p dist-apk
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/baki-khata-web-v${{ needs.web.outputs.version }}-build${{ github.run_number }}.apk"
+          ls -lh dist-apk
+
+      - name: APK আপলোড
+        uses: actions/upload-artifact@v4
+        with:
+          name: baki-khata-web-apk
+          path: dist-apk/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  # ───────────────────────── ৩. Releases পেজে প্রকাশ ─────────────────────────
+  release:
+    name: Releases পেজে APK প্রকাশ
+    needs: [web, android-apk]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: baki-khata-web-apk
+          path: dist-apk
+
+      - name: Release তৈরি
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="web-v${{ needs.web.outputs.version }}-build.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-apk/*.apk --clobber
+          else
+            gh release create "$TAG" dist-apk/*.apk \
+              --target "${{ github.sha }}" \
+              --title "বাকির খাতা (ওয়েব APK) $TAG" \
+              --notes "স্বয়ংক্রিয়ভাবে তৈরি। এই APK আপনার ওয়েব সার্ভারের সাথে যুক্ত হয়ে চলে (commit ${GITHUB_SHA::7})।" \
+              --latest
+          fi
